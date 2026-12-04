@@ -1,0 +1,20 @@
+{
+  "name": "facture-check",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Vérificateur de factures électroniques EN 16931, 100 % dans le navigateur",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "jsdom": "^25.0.1",
+    "typescript": "^5.6.3",
+    "vite": "^5.4.11",
+    "vitest": "^2.1.8"
+  }
+}
