@@ -16,4 +16,5 @@
 ## Pièges
 - Tests en jsdom : `import.meta.url` inutilisable, lire les fixtures par chemin relatif au projet.
 - `base: "./"` dans vite.config pour GitHub Pages.
-- Activer Pages (Source : GitHub Actions) dans les réglages du dépôt pour que pages.yml publie.
+- Tests du rendu : injecter le HTML dans un `div` jsdom ; le tableau des constats n'existe que s'il y a des constats.
+- Activer Pages (Source : GitHub Actions) dans les réglages du dépôt, sinon `configure-pages` échoue (encore inactif au 11/12/2026).
