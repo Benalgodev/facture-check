@@ -1,28 +1,107 @@
 <!doctype html>
 <html lang="fr">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>facture-check — vérificateur EN 16931</title>
-  <style>
-    :root { font-family: system-ui, sans-serif; color: #1b1f24; }
-    body { max-width: 880px; margin: 2rem auto; padding: 0 1rem; }
-    #drop { border: 2px dashed #8a94a0; border-radius: 8px; padding: 2rem; text-align: center; cursor: pointer; }
-    #drop.over { background: #eef4ff; border-color: #2f6fed; }
-    table { border-collapse: collapse; width: 100%; margin: .5rem 0 1.5rem; }
-    th, td { border: 1px solid #d0d7de; padding: .3rem .5rem; text-align: left; }
-    td.n { text-align: right; font-variant-numeric: tabular-nums; }
-    .err { color: #b42318; } .ok { color: #067647; }
-    code { background: #f3f4f6; padding: 0 .25rem; border-radius: 3px; }
-    small { color: #57606a; }
-  </style>
-</head>
-<body>
-  <h1>facture-check</h1>
-  <p>Déposez une facture électronique <strong>UBL 2.1</strong> : les données EN 16931 sont affichées, les totaux et la TVA recalculés,
-     et chaque écart est rattaché à sa règle BR. <small>Tout est traité dans votre navigateur : aucun envoi de données.</small></p>
-  <div id="drop" tabindex="0">Glissez un fichier .xml ici ou cliquez pour choisir<input id="file" type="file" accept=".xml" hidden /></div>
-  <div id="result" aria-live="polite"></div>
-  <script type="module" src="/src/main.ts"></script>
-</body>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>facture-check</title>
+    <link rel="icon" href="./icone.svg" />
+    <meta
+      name="description"
+      content="Ouvre une facture électronique, montre pourquoi elle serait rejetée, la répare et rend le fichier corrigé. Règles officielles EN 16931, sans envoi de données."
+    />
+    <meta property="og:title" content="facture-check" />
+    <meta property="og:description" content="Pourquoi cette facture serait rejetée, et le fichier réparé." />
+    <meta property="og:image" content="https://benalgodev.github.io/facture-check/capture.png" />
+  </head>
+  <body>
+    <header>
+      <b>facture-check</b>
+      <div class="choix" role="group" aria-label="Factures d'exemple">
+        <button data-s="piege">Facture piégée</button><button data-s="auto">Autoliquidation à 20 %</button
+        ><button data-s="ok">Facture conforme</button>
+      </div>
+      <label class="btn" for="file">Ouvrir un XML</label
+      ><input
+        id="file"
+        type="file"
+        accept=".xml,text/xml,application/xml"
+        style="position: absolute; opacity: 0; width: 1px; height: 1px"
+      />
+    </header>
+    <main>
+      <section id="scene" aria-label="La facture en trois feuilles superposées">
+        <div id="pile">
+          <div class="f" id="regles">
+            <span class="nom">Règles officielles</span>
+            <div id="mur"></div>
+          </div>
+          <div class="f" id="donnees">
+            <span class="nom">Données</span>
+            <div id="puces"></div>
+          </div>
+          <div class="f" id="papier"></div>
+          <div id="fils"></div>
+        </div>
+        <div id="vue">
+          <label for="ecart">À plat</label
+          ><input id="ecart" type="range" min="0" max="100" value="100" /><span>Éclatée</span>
+        </div>
+        <div id="depot" hidden>Lâche ta facture ici</div>
+      </section>
+      <aside>
+        <div aria-live="polite">
+          <h1 id="titre">Scan en cours</h1>
+          <p id="sous">Lecture de la facture et contrôle des règles.</p>
+        </div>
+        <ol id="liste"></ol>
+        <div id="actions">
+          <button class="btn fort" id="reparer" disabled>Réparer</button
+          ><button class="btn" id="origine" hidden>Revenir à l'original</button>
+          <button class="btn fort" id="save" hidden>Télécharger le XML corrigé</button
+          ><button class="btn" id="copie" hidden>Copier le XML</button>
+          <p id="note" role="status"></p>
+        </div>
+      </aside>
+    </main>
+    <section id="diff">
+      <h2>Ce qui change dans le fichier</h2>
+      <p id="dsous">Rien n'a encore été modifié.</p>
+      <div
+        id="lignes"
+        hidden
+        tabindex="0"
+        aria-label="Différences entre le XML d'origine et le XML corrigé"
+      ></div>
+    </section>
+    <section id="fond">
+      <h2>Sous le capot</h2>
+      <div id="faits">
+        <div>
+          <b>981</b>
+          <p>
+            règles EN 16931 publiées par la Commission européenne, version 1.3.17, exécutées telles quelles.
+          </p>
+        </div>
+        <div>
+          <b id="ms">–</b>
+          <p>pour contrôler cette facture, sur ton appareil. Le fichier n'est envoyé nulle part.</p>
+        </div>
+        <div>
+          <b>43 / 43</b>
+          <p>
+            verdicts identiques au moteur de référence SaxonC, sur des factures fictives dont 37 fautives.
+            Vérifié à chaque modification du code.
+          </p>
+        </div>
+      </div>
+      <small
+        ><a href="https://github.com/Benalgodev/facture-check">Code source et feuille de route</a>. Lit les
+        factures et avoirs UBL 2.1. Les règles propres à la réforme française ne sont pas encore incluses : «
+        conforme » veut dire conforme à la norme européenne. Entreprises, numéros et montants d'exemple
+        fictifs. Règles : CEN et Commission européenne, licence EUPL 1.2. Moteur XPath : FontoXPath, licence
+        MIT.</small
+      >
+    </section>
+    <script type="module" src="/src/app.js"></script>
+  </body>
 </html>

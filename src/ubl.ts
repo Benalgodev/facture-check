@@ -1,116 +1,126 @@
-import type { DeclaredTotals, DocCharge, Invoice, InvoiceLine, LineCharge, Party, VatBreakdown } from "./model";
+// Lecture et modification d'un UBL par chemins de noms locaux, sans perdre le reste du fichier.
+export const CBC = "urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2";
+export const CAC = "urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2";
+type El = Element | null | undefined;
+export const kids = (el: El, n?: string): Element[] =>
+  el ? [...el.children].filter((c) => !n || c.localName === n) : [];
+export const all = (el: El, path: string): Element[] =>
+  path.split("/").reduce<Element[]>((set, n) => set.flatMap((e) => kids(e, n)), el ? [el] : []);
+export const one = (el: El, path: string): Element | null => all(el, path)[0] ?? null;
+export const txt = (el: El, path?: string): string => (path ? one(el, path) : el)?.textContent?.trim() ?? "";
 
-const CBC = "urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2";
-const CAC = "urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2";
+// Montants en centimes exacts (BigInt), arrondi commercial.
+export const micro = (s: string | null | undefined): bigint => {
+  const m = /^\s*([+-]?)(\d*)(?:\.(\d*))?\s*$/.exec(s ?? "");
+  if (!m || !(m[2] || m[3])) return 0n;
+  const v = BigInt((m[2] || "0") + (m[3] || "").padEnd(6, "0").slice(0, 6));
+  return m[1] === "-" ? -v : v;
+};
+const div = (a: bigint, b: bigint): bigint => {
+  const n = a < 0n ? -a : a,
+    q = (n * 2n + b) / (b * 2n);
+  return a < 0n ? -q : q;
+};
+export const cents = (s: string): bigint => div(micro(s), 10000n);
+export const vat = (base: bigint, rate: string): bigint => div(base * micro(rate), 100000000n);
+export const str = (c: bigint): string => {
+  const n = c < 0n ? -c : c;
+  return (c < 0n ? "-" : "") + n / 100n + "." + String(n % 100n).padStart(2, "0");
+};
 
-export class ParseError extends Error {}
-
-function kids(el: Element | null, ns: string, local: string): Element[] {
-  if (!el) return [];
-  return Array.from(el.children).filter((c) => c.namespaceURI === ns && c.localName === local);
+// Insère un élément à sa place (juste après le dernier frère listé) en gardant l'indentation.
+export function add(
+  parent: Element,
+  qname: string,
+  value: string | null,
+  after: string[],
+  attrs: Record<string, string> = {},
+): Element {
+  const [p, local] = qname.split(":"),
+    doc = parent.ownerDocument;
+  const prefix = parent.lookupPrefix(p === "cbc" ? CBC : CAC) ?? p;
+  const el = doc.createElementNS(p === "cbc" ? CBC : CAC, `${prefix}:${local}`);
+  if (value != null) el.textContent = value;
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+  const ref = [...parent.children].filter((c) => after.includes(c.localName)).pop();
+  const first = parent.firstChild;
+  const lead = first?.nodeType === 3 && !first.textContent?.trim() ? (first.textContent ?? "") : "";
+  const next = ref ? ref.nextSibling : parent.firstChild;
+  parent.insertBefore(doc.createTextNode(lead), next);
+  parent.insertBefore(el, next);
+  return el;
 }
-const cac = (el: Element | null, l: string) => kids(el, CAC, l)[0] ?? null;
-function cbc(el: Element | null, l: string): string {
-  return kids(el, CBC, l)[0]?.textContent?.trim() ?? "";
-}
-function num(el: Element | null, l: string): number | null {
-  const t = cbc(el, l);
-  if (t === "") return null;
-  const n = Number(t);
-  return Number.isFinite(n) ? n : null;
-}
-function path(el: Element | null, ...names: string[]): Element | null {
-  let cur = el;
-  for (const n of names) cur = cac(cur, n);
-  return cur;
+export function drop(el: Element) {
+  if (el.previousSibling?.nodeType === 3) el.parentNode?.removeChild(el.previousSibling);
+  el.remove();
 }
 
-function party(root: Element, wrapper: string): Party {
-  const p = path(root, wrapper, "Party");
-  const name =
-    cbc(path(p, "PartyLegalEntity"), "RegistrationName") || cbc(path(p, "PartyName"), "Name");
-  const vatId = cbc(path(p, "PartyTaxScheme"), "CompanyID");
-  return { name, vatId };
-}
-
-function taxCategory(el: Element | null): { cat: string; rate: number | null } {
-  return { cat: cbc(el, "ID"), rate: num(el, "Percent") };
-}
-
-/** Analyse un document UBL 2.1 (Invoice ou CreditNote) vers le modèle interne. */
-export function parseUbl(xml: string): Invoice {
-  const doc = new DOMParser().parseFromString(xml, "application/xml");
-  if (doc.getElementsByTagName("parsererror").length > 0) {
-    throw new ParseError("XML mal formé : le fichier ne peut pas être lu.");
-  }
-  const root = doc.documentElement;
-  const isCredit = root.localName === "CreditNote";
-  if (!isCredit && root.localName !== "Invoice") {
-    throw new ParseError(`Élément racine inattendu « ${root.localName} » (UBL Invoice ou CreditNote attendu).`);
-  }
-
-  const lines: InvoiceLine[] = kids(root, CAC, isCredit ? "CreditNoteLine" : "InvoiceLine").map((l) => {
-    const price = cac(l, "Price");
-    const cat = taxCategory(path(l, "Item", "ClassifiedTaxCategory"));
-    const charges: LineCharge[] = kids(l, CAC, "AllowanceCharge").map((a) => ({
-      isCharge: cbc(a, "ChargeIndicator") === "true",
-      amount: num(a, "Amount") ?? 0,
-    }));
+export type Invoice = ReturnType<typeof read>;
+export function read(doc: Document) {
+  const r = doc.documentElement,
+    credit = r.localName === "CreditNote",
+    L = credit ? "CreditNoteLine" : "InvoiceLine";
+  const party = (n: string) => {
+    const p = one(r, n + "/Party"),
+      a = one(p, "PostalAddress");
     return {
-      id: cbc(l, "ID"),
-      name: cbc(cac(l, "Item"), "Name"),
-      quantity: num(l, isCredit ? "CreditedQuantity" : "InvoicedQuantity") ?? 0,
-      netPrice: num(price, "PriceAmount") ?? 0,
-      baseQuantity: num(price, "BaseQuantity") ?? 1,
-      declaredNet: num(l, "LineExtensionAmount"),
-      vatCategory: cat.cat,
-      vatRate: cat.rate,
-      charges,
+      el: p,
+      addr: a,
+      name: txt(p, "PartyLegalEntity/RegistrationName") || txt(p, "PartyName/Name"),
+      street: txt(a, "StreetName"),
+      city: [txt(a, "PostalZone"), txt(a, "CityName")].filter(Boolean).join(" "),
+      country: txt(a, "Country/IdentificationCode"),
+      vat: txt(p, "PartyTaxScheme/CompanyID"),
+      id: txt(p, "PartyLegalEntity/CompanyID"),
     };
-  });
-
-  const docCharges: DocCharge[] = kids(root, CAC, "AllowanceCharge").map((a) => {
-    const c = taxCategory(cac(a, "TaxCategory"));
-    return {
-      isCharge: cbc(a, "ChargeIndicator") === "true",
-      amount: num(a, "Amount") ?? 0,
-      vatCategory: c.cat,
-      vatRate: c.rate,
-    };
-  });
-
-  const currency = cbc(root, "DocumentCurrencyCode");
-  const taxTotals = kids(root, CAC, "TaxTotal");
-  const mainTax =
-    taxTotals.find((t) => kids(t, CBC, "TaxAmount")[0]?.getAttribute("currencyID") === currency) ?? taxTotals[0] ?? null;
-  const vatBreakdowns: VatBreakdown[] = kids(mainTax, CAC, "TaxSubtotal").map((s) => {
-    const c = taxCategory(cac(s, "TaxCategory"));
-    return { category: c.cat, rate: c.rate, taxable: num(s, "TaxableAmount") ?? 0, tax: num(s, "TaxAmount") ?? 0 };
-  });
-
-  const m = cac(root, "LegalMonetaryTotal");
-  const totals: DeclaredTotals = {
-    lineNet: num(m, "LineExtensionAmount"),
-    allowances: num(m, "AllowanceTotalAmount"),
-    charges: num(m, "ChargeTotalAmount"),
-    taxExclusive: num(m, "TaxExclusiveAmount"),
-    vatTotal: num(mainTax, "TaxAmount"),
-    taxInclusive: num(m, "TaxInclusiveAmount"),
-    prepaid: num(m, "PrepaidAmount"),
-    rounding: num(m, "PayableRoundingAmount"),
-    payable: num(m, "PayableAmount"),
   };
-
+  const cur = txt(r, "DocumentCurrencyCode") || "EUR";
+  const taxTotal = all(r, "TaxTotal").find((t) => one(t, "TaxSubtotal")) ?? one(r, "TaxTotal");
   return {
-    number: cbc(root, "ID"),
-    issueDate: cbc(root, "IssueDate"),
-    typeCode: cbc(root, isCredit ? "CreditNoteTypeCode" : "InvoiceTypeCode"),
-    currency,
-    seller: party(root, "AccountingSupplierParty"),
-    buyer: party(root, "AccountingCustomerParty"),
-    lines,
-    docCharges,
-    vatBreakdowns,
-    totals,
+    r,
+    credit,
+    cur,
+    taxTotal,
+    sum: one(r, "LegalMonetaryTotal"),
+    number: txt(r, "ID"),
+    issue: txt(r, "IssueDate"),
+    due: txt(r, "DueDate") || txt(r, "PaymentMeans/PaymentDueDate"),
+    terms: txt(r, "PaymentTerms/Note"),
+    seller: party("AccountingSupplierParty"),
+    buyer: party("AccountingCustomerParty"),
+    lines: all(r, L).map((el) => {
+      const q = one(el, credit ? "CreditedQuantity" : "InvoicedQuantity"),
+        tax = one(el, "Item/ClassifiedTaxCategory");
+      return {
+        el,
+        q,
+        tax,
+        id: txt(el, "ID"),
+        name: txt(el, "Item/Name"),
+        qty: txt(q),
+        unit: q?.getAttribute("unitCode") ?? "",
+        price: txt(el, "Price/PriceAmount"),
+        net: txt(el, "LineExtensionAmount"),
+        cat: txt(tax, "ID"),
+        rate: txt(tax, "Percent"),
+      };
+    }),
+    acs: all(r, "AllowanceCharge").map((el) => ({
+      el,
+      charge: txt(el, "ChargeIndicator") === "true",
+      amount: txt(el, "Amount"),
+      reason: txt(el, "AllowanceChargeReason"),
+      tax: one(el, "TaxCategory"),
+      cat: txt(el, "TaxCategory/ID"),
+      rate: txt(el, "TaxCategory/Percent"),
+    })),
+    subs: all(taxTotal, "TaxSubtotal").map((el) => ({
+      el,
+      cat: txt(el, "TaxCategory/ID"),
+      rate: txt(el, "TaxCategory/Percent"),
+      base: txt(el, "TaxableAmount"),
+      tax: txt(el, "TaxAmount"),
+      why: txt(el, "TaxCategory/TaxExemptionReason"),
+    })),
   };
 }
