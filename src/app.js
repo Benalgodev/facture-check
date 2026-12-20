@@ -3,6 +3,7 @@ import "@fontsource/dm-mono/400.css";
 import "@fontsource/dm-mono/500.css";
 import { validate } from "./engine";
 import { diagnose } from "./repair";
+import { ErreurPdf, extraireXml, profil } from "./facturx";
 import rules from "./rules-ubl.json";
 import { SAMPLES } from "./samples";
 import "./style.css";
@@ -548,10 +549,31 @@ document.querySelectorAll("[data-s]").forEach(
       load(SAMPLES[b.dataset.s], b.dataset.s === "auto" ? "FA-2026-0419.xml" : "FA-2026-0418.xml");
     }),
 );
+/* Un PDF Factur-X : on en sort le XML, puis on le traite comme un fichier ouvert. */
+const fromPdf = async (f) => {
+  try {
+    const { fichier, xml } = await extraireXml(new Uint8Array(await f.arrayBuffer()));
+    if (/CrossIndustryInvoice/.test(xml)) {
+      const p = profil(xml);
+      $("note").textContent =
+        `${fichier} extrait de ${f.name}${p ? ` (profil ${p})` : ""}. Le contrôle des factures CII n'est pas encore disponible. `;
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([xml], { type: "application/xml" }));
+      a.download = fichier;
+      a.textContent = "Enregistrer le XML";
+      $("note").append(a);
+      return;
+    }
+    await load(xml, fichier);
+  } catch (e) {
+    $("note").textContent = e instanceof ErreurPdf ? e.message : "Ce PDF n'a pas pu être lu.";
+  }
+};
 const take = async (f) => {
   if (f) {
     pick(null);
-    await load(await f.text(), f.name);
+    if (/\.pdf$/i.test(f.name) || f.type === "application/pdf") await fromPdf(f);
+    else await load(await f.text(), f.name);
   }
 };
 $("file").onchange = (e) => {

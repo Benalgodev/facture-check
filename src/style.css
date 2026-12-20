@@ -672,3 +672,8 @@ h2 {
 #fond small a {
   color: var(--encre);
 }
+
+#note a {
+  color: #1c1a75;
+  font-weight: 600;
+}

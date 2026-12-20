@@ -24,6 +24,7 @@
   "dependencies": {
     "@fontsource-variable/archivo": "^5.3.1",
     "@fontsource/dm-mono": "^5.3.1",
-    "fontoxpath": "^3.34.0"
+    "fontoxpath": "^3.34.0",
+    "pdf-lib": "^1.17.1"
   }
 }
